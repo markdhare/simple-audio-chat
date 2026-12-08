@@ -1,0 +1,17 @@
+{
+  "name": "simple-audio-chat",
+  "short_name": "AudioChat",
+  "description": "Near-ultrasonic multi-user acoustic chat room (18.0-19.5 kHz, SAC-MFSK16-FD v1)",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#11151d",
+  "theme_color": "#141821",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
