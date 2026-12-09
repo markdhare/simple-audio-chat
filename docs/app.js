@@ -18,9 +18,16 @@
   }
 
   // DOM Elements
+  const elAppRoot = document.getElementById('appRoot');
+  const elAudioDot = document.getElementById('audioDot');
   const elBtnAudio = document.getElementById('btnAudio');
+  const elBtnPeers = document.getElementById('btnPeers');
   const elBtnSettings = document.getElementById('btnSettings');
   const elControls = document.getElementById('controlsPanel');
+  const elMobilePeersDrawer = document.getElementById('mobilePeersDrawer');
+  const elMobilePeersTitle = document.getElementById('mobilePeersTitle');
+  const elMobilePeersList = document.getElementById('mobilePeersList');
+  const elBtnClosePeers = document.getElementById('btnClosePeers');
   const elNick = document.getElementById('nickInput');
   const elBand = document.getElementById('bandSelect');
   const elFec = document.getElementById('fecSelect');
@@ -31,16 +38,128 @@
   const elBtnPing = document.getElementById('btnPing');
   const elBtnClear = document.getElementById('btnClear');
   const elChat = document.getElementById('chatLog');
+  const elJumpBottom = document.getElementById('btnJumpBottom');
   const elCanvas = document.getElementById('spectrum');
   const elSpecTitle = document.getElementById('specTitle');
   const elPeersTitle = document.getElementById('peersTitle');
   const elPeersList = document.getElementById('peersList');
   const elForm = document.getElementById('composerForm');
   const elMsg = document.getElementById('msgInput');
+  const elBtnSend = document.getElementById('btnSend');
   const elStatusAudio = document.getElementById('statusAudio');
   const elStatusCounters = document.getElementById('statusCounters');
 
-  // Persistent config
+  // ==========================================================================
+  // Mobile Viewport, Virtual Keyboard & Scroll Stabilization
+  // Keeps the Send box pinned above the software keyboard on Android & iOS
+  // and prevents the page shell from drifting when tapping outside inputs.
+  // ==========================================================================
+  const isCompactViewport = () => window.innerWidth <= 740 || window.innerHeight <= 540;
+  let baselineHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  let lastViewportWidth = window.innerWidth;
+
+  function setSettingsOpen(open) {
+    elControls.classList.toggle('collapsed', !open);
+    elBtnSettings.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && elMobilePeersDrawer) elMobilePeersDrawer.hidden = true;
+    requestAnimationFrame(resizeCanvas);
+  }
+
+  // Start with Settings collapsed on mobile/small screens so chat fills the screen!
+  setSettingsOpen(!isCompactViewport());
+
+  function isChatNearBottom() {
+    return (elChat.scrollHeight - elChat.scrollTop - elChat.clientHeight) <= 48;
+  }
+
+  function scrollChatToBottom() {
+    elChat.scrollTop = elChat.scrollHeight;
+    elJumpBottom.hidden = true;
+  }
+
+  function syncViewportLayout() {
+    const vv = window.visualViewport;
+    const vh = vv ? Math.round(vv.height) : window.innerHeight;
+    const vw = vv ? Math.round(vv.width) : window.innerWidth;
+    const vTop = vv ? Math.round(vv.offsetTop) : 0;
+
+    const active = document.activeElement;
+    const textInputFocused = !!(active && (
+      (active.tagName === 'INPUT' && (active.type === 'text' || active.type === 'search')) ||
+      active.tagName === 'TEXTAREA'
+    ));
+
+    // Only reset baseline height when width changed (rotation / desktop resize) or when growing
+    if (Math.abs(vw - lastViewportWidth) > 20) {
+      lastViewportWidth = vw;
+      baselineHeight = vh;
+    } else if (vh > baselineHeight || !textInputFocused) {
+      baselineHeight = Math.max(baselineHeight, vh);
+    }
+
+    const kbdOpen = isCompactViewport() && textInputFocused && (baselineHeight - vh > 100);
+    document.body.classList.toggle('kbd-open', kbdOpen);
+
+    // Pin the app container strictly to the visible viewport above the keyboard
+    elAppRoot.style.height = vh + 'px';
+    elAppRoot.style.top = vTop + 'px';
+
+    // Prevent iOS/Android outer document scroll drift after keyboard open/close
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+
+    resizeCanvas();
+    if (kbdOpen && isChatNearBottom()) {
+      scrollChatToBottom();
+    }
+  }
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportLayout);
+    window.visualViewport.addEventListener('scroll', syncViewportLayout);
+  }
+  window.addEventListener('resize', syncViewportLayout);
+  window.addEventListener('orientationchange', () => {
+    setTimeout(() => {
+      baselineHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      lastViewportWidth = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+      syncViewportLayout();
+    }, 250);
+  });
+
+  elMsg.addEventListener('focus', () => {
+    // Collapse settings/peers drawer on mobile when user focuses composer so messages remain visible
+    if (isCompactViewport()) {
+      setSettingsOpen(false);
+      elMobilePeersDrawer.hidden = true;
+    }
+    setTimeout(() => {
+      syncViewportLayout();
+      if (isChatNearBottom()) scrollChatToBottom();
+    }, 80);
+  });
+
+  elMsg.addEventListener('blur', () => {
+    setTimeout(() => {
+      syncViewportLayout();
+    }, 100);
+  });
+
+  // Prevent tapping Send from blurring the input before submit fires on some mobile browsers
+  elBtnSend.addEventListener('mousedown', (ev) => ev.preventDefault());
+
+  elChat.addEventListener('scroll', () => {
+    if (isChatNearBottom()) {
+      elJumpBottom.hidden = true;
+    }
+  }, { passive: true });
+
+  elJumpBottom.addEventListener('click', scrollChatToBottom);
+
+  // ==========================================================================
+  // Persistent Config
+  // ==========================================================================
   const STORAGE_KEY = 'sac_web_cfg_v1';
   const cfg = Object.assign({
     nickname: 'Phone-' + Math.floor(100 + Math.random() * 900),
@@ -59,7 +178,6 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch {}
   }
 
-  // Apply saved config to UI
   elNick.value = cfg.nickname;
   elBand.value = String(cfg.band);
   elFec.value = String(cfg.fecProfile);
@@ -117,17 +235,21 @@
 
   function timeStr() {
     const d = new Date();
-    return [d.getHours(), d.getMinutes(), d.getSeconds()]
-      .map((v) => String(v).padStart(2, '0')).join(':');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    if (isCompactViewport()) return `${hh}:${mm}`;
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
   }
 
-  function appendChat(kind, text, nick, meta) {
+  function appendChat(kind, text, nick, meta, forceScroll) {
+    const stick = forceScroll || isChatNearBottom();
     const div = document.createElement('div');
     div.className = 'msg ' + kind;
 
     const ts = document.createElement('span');
     ts.className = 'ts';
-    ts.textContent = '[' + timeStr() + ']';
+    ts.textContent = timeStr();
     div.appendChild(ts);
 
     if (nick) {
@@ -148,7 +270,12 @@
 
     elChat.appendChild(div);
     while (elChat.children.length > 300) elChat.removeChild(elChat.firstChild);
-    elChat.scrollTop = elChat.scrollHeight;
+
+    if (stick) {
+      scrollChatToBottom();
+    } else {
+      elJumpBottom.hidden = false;
+    }
   }
 
   function syncModemCfg() {
@@ -163,32 +290,41 @@
     saveCfg();
   }
 
-  function refreshPeers() {
-    const now = Date.now();
-    for (const [id, p] of peers.entries()) {
-      if (now - p.lastSeen > 180000) peers.delete(id);
-    }
-    elPeersList.innerHTML = '';
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
 
+  function renderPeersInto(container, list, now) {
+    container.innerHTML = '';
     const selfRow = document.createElement('div');
     selfRow.className = 'peer-row me';
     selfRow.innerHTML = `<span>* ${escapeHtml(cfg.nickname)} (you)</span><span class="peer-snr">#${nodeId.toString(16).toUpperCase()}</span>`;
-    elPeersList.appendChild(selfRow);
+    container.appendChild(selfRow);
 
-    const list = Array.from(peers.values()).sort((a, b) => b.lastSeen - a.lastSeen);
     for (const p of list) {
       if (p.nodeId === nodeId && !cfg.loopbackTest) continue;
       const age = Math.max(0, Math.floor((now - p.lastSeen) / 1000));
       const row = document.createElement('div');
       row.className = 'peer-row';
       row.innerHTML = `<span>${escapeHtml(p.nickname)}</span><span class="peer-snr">${p.snrDb.toFixed(0)}dB · ${age}s</span>`;
-      elPeersList.appendChild(row);
+      container.appendChild(row);
     }
-    elPeersTitle.textContent = `Room Peers (${list.length + 1} online)`;
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function refreshPeers() {
+    const now = Date.now();
+    for (const [id, p] of peers.entries()) {
+      if (now - p.lastSeen > 180000) peers.delete(id);
+    }
+    const list = Array.from(peers.values()).sort((a, b) => b.lastSeen - a.lastSeen);
+    const totalCount = list.filter((p) => p.nodeId !== nodeId || cfg.loopbackTest).length + 1;
+
+    renderPeersInto(elPeersList, list, now);
+    renderPeersInto(elMobilePeersList, list, now);
+
+    elPeersTitle.textContent = `Room Peers (${totalCount} online)`;
+    elMobilePeersTitle.textContent = `Room Peers (${totalCount} online)`;
+    elBtnPeers.textContent = `Peers (${totalCount})`;
   }
 
   function onDecodedPacket(dp) {
@@ -205,20 +341,20 @@
     });
 
     const meta = dp.rsCorrectedBytes > 0
-      ? `[SNR ${dp.snrDb.toFixed(0)}dB, RS fixed ${dp.rsCorrectedBytes}B]`
-      : `[SNR ${dp.snrDb.toFixed(0)}dB]`;
-    const tag = isSelf ? ' [LOOPBACK OK]' : '';
+      ? `[${dp.snrDb.toFixed(0)}dB, RS:${dp.rsCorrectedBytes}B]`
+      : `[${dp.snrDb.toFixed(0)}dB]`;
+    const tag = isSelf ? ' [LOOPBACK]' : '';
     const frag = p.fragTotal > 1 ? `[${p.fragIndex + 1}/${p.fragTotal}] ` : '';
 
     if (p.type === PacketType.Chat) {
-      appendChat('peer', frag + p.body, p.nickname + tag, meta);
+      appendChat('peer', frag + p.body, p.nickname + tag, meta, false);
     } else if (p.type === PacketType.Presence) {
-      appendChat('sys', `* ${p.nickname}${tag} is in the room`, null, meta);
+      appendChat('sys', `* ${p.nickname}${tag} is in the room`, null, meta, false);
     } else if (p.type === PacketType.Leave) {
       peers.delete(p.nodeId);
-      appendChat('sys', `* ${p.nickname} left the room.`);
+      appendChat('sys', `* ${p.nickname} left the room.`, null, null, false);
     } else if (p.type === PacketType.Ping) {
-      appendChat('sys', `* PING from ${p.nickname}${tag}`, null, meta);
+      appendChat('sys', `* PING from ${p.nickname}${tag}`, null, meta, false);
       if (!isSelf) {
         const pong = {
           type: PacketType.Pong,
@@ -233,7 +369,7 @@
         queueTx(pong, true);
       }
     } else if (p.type === PacketType.Pong) {
-      appendChat('sys', `* PONG from ${p.nickname}${tag}`, null, meta);
+      appendChat('sys', `* PONG from ${p.nickname}${tag}`, null, meta, false);
     }
     refreshPeers();
   }
@@ -271,12 +407,11 @@
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      appendChat('warn', '* Microphone API unavailable. Make sure you opened this page over HTTPS (or localhost).');
+      appendChat('warn', '* Mic API unavailable. Open this page over HTTPS (or localhost).', null, null, true);
       return;
     }
 
     try {
-      // Request raw unprocessed 48 kHz microphone capture
       micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
@@ -317,7 +452,6 @@
         src.connect(duplexNode);
         duplexNode.connect(audioCtx.destination);
       } else {
-        // Fallback for legacy browsers without AudioWorklet
         fallbackScriptNode = audioCtx.createScriptProcessor(1024, 1, 1);
         fallbackScriptNode.onaudioprocess = (ev) => {
           const rx = ev.inputBuffer.getChannelData(0);
@@ -349,8 +483,9 @@
       }
 
       audioRunning = true;
-      elBtnAudio.textContent = 'Stop Audio';
+      elBtnAudio.textContent = 'Stop';
       elBtnAudio.classList.add('active');
+      elAudioDot.classList.add('on');
       await requestWakeLock();
 
       const procFlags = [
@@ -358,13 +493,13 @@
         settings.noiseSuppression === false ? 'NS:off' : 'NS:?',
         settings.autoGainControl === false ? 'AGC:off' : 'AGC:?'
       ].join(' ');
-      elStatusAudio.textContent = `Audio: Active (${(sr / 1000).toFixed(1)} kHz | ${procFlags})`;
-      appendChat('sys', `* Full-duplex audio started at ${(sr / 1000).toFixed(1)} kHz (${procFlags}).`);
+      elStatusAudio.textContent = `${(sr / 1000).toFixed(1)}kHz ${procFlags}`;
+      appendChat('sys', `* Audio started at ${(sr / 1000).toFixed(1)} kHz (${procFlags}).`, null, null, true);
       if (sr < 44100 && cfg.band !== FrequencyBand.AudibleTest) {
-        appendChat('warn', `* Warning: sample rate is ${sr} Hz (< 44.1 kHz). Switch to Audible Test or disconnect Bluetooth HFP.`);
+        appendChat('warn', `* Warning: ${sr} Hz (< 44.1 kHz). Switch to Audible Test or disconnect Bluetooth HFP.`, null, null, true);
       }
     } catch (err) {
-      appendChat('warn', '* Failed to start audio: ' + (err && err.message ? err.message : String(err)));
+      appendChat('warn', '* Audio error: ' + (err && err.message ? err.message : String(err)), null, null, true);
       stopAudio();
     }
   }
@@ -378,9 +513,10 @@
     if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
     if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-    elBtnAudio.textContent = 'Start Audio (Mic & Speaker)';
+    elBtnAudio.textContent = 'Start Audio';
     elBtnAudio.classList.remove('active');
-    elStatusAudio.textContent = 'Audio: Stopped — tap "Start Audio"';
+    elAudioDot.classList.remove('on', 'tx');
+    elStatusAudio.textContent = 'Audio: Stopped';
   }
 
   // CSMA/CA transmit loop (50 ms tick)
@@ -407,90 +543,181 @@
       csmaWaiting = false;
     }
 
+    elAudioDot.classList.toggle('tx', audioRunning && lastTxActive);
+
     const tel = modem.telemetry;
     elStatusCounters.textContent =
-      `RX: ${tel.packetsDecoded} | TX: ${txPacketsSent} | RS Fixed: ${tel.totalRsBytesFixed}B | Q: ${txQueue.length}`;
+      `RX:${tel.packetsDecoded} TX:${txPacketsSent} RS:${tel.totalRsBytesFixed}B Q:${txQueue.length}`;
   }, 50);
 
   setInterval(refreshPeers, 1000);
 
-  // Live 16-tone ultrasonic spectrum canvas renderer (~25 FPS)
+  // ==========================================================================
+  // DPR-Aware Crisp Live 16-Tone Spectrum Renderer (adapts to compact mobile strip)
+  // ==========================================================================
   const ctx = elCanvas.getContext('2d');
+  let canvasCssW = 300;
+  let canvasCssH = 124;
+
+  function resizeCanvas() {
+    if (!elCanvas) return;
+    const rect = elCanvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    if (elCanvas.width !== Math.round(w * dpr) || elCanvas.height !== Math.round(h * dpr)) {
+      elCanvas.width = Math.round(w * dpr);
+      elCanvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    canvasCssW = w;
+    canvasCssH = h;
+  }
+
   function drawSpectrum() {
-    const w = elCanvas.width;
-    const h = elCanvas.height;
+    if (document.body.classList.contains('kbd-open')) {
+      requestAnimationFrame(drawSpectrum);
+      return;
+    }
+
+    const w = canvasCssW;
+    const h = canvasCssH;
     const tel = modem.telemetry;
+    const compact = h <= 60;
 
     ctx.fillStyle = '#10141c';
     ctx.fillRect(0, 0, w, h);
 
-    const padX = 10;
-    const barTop = 10;
-    const barBottom = h - 42;
-    const barH = Math.max(18, barBottom - barTop);
-    const stepW = (w - 2 * padX) / NUM_TONES;
-    const barW = Math.max(4, stepW - 4);
-
-    ctx.strokeStyle = '#232c3d';
-    ctx.beginPath();
-    ctx.moveTo(padX, barBottom); ctx.lineTo(w - padX, barBottom);
-    ctx.moveTo(padX, barTop + barH / 2); ctx.lineTo(w - padX, barTop + barH / 2);
-    ctx.stroke();
-
-    for (let k = 0; k < NUM_TONES; k++) {
-      const lvl = Math.max(0, Math.min(1, tel.toneLevels[k]));
-      const bh = Math.max(2, Math.round(lvl * barH));
-      const x = padX + k * stepW + 1;
-      if (lastTxActive) ctx.fillStyle = '#f0a838';
-      else if (tel.rxState !== 0) ctx.fillStyle = lvl > 0.55 ? '#55f0c3' : '#3ca0d8';
-      else ctx.fillStyle = lvl > 0.65 ? '#64eba5' : '#2dafa0';
-      ctx.fillRect(x, barBottom - bh, barW, bh);
-    }
-
-    // Progress bar
-    const py = barBottom + 6;
-    ctx.fillStyle = '#212836';
-    ctx.fillRect(padX, py, w - 2 * padX, 5);
-
-    let prog = 0, pcol = '#4be8b8', stateText = audioRunning ? 'IDLE (Listening)' : 'AUDIO STOPPED';
+    let prog = 0, pcol = '#4be8b8', stateText = audioRunning ? 'IDLE' : 'STOPPED';
     if (!audioRunning) {
       pcol = '#8c9bb3';
     } else if (lastTxActive) {
-      prog = lastTxProgress; pcol = '#f0a838'; stateText = 'TRANSMITTING (Full-Duplex)';
+      prog = lastTxProgress; pcol = '#f0a838'; stateText = 'TX';
     } else if (tel.rxState === 1) {
-      prog = 0.10; pcol = '#58c7fa'; stateText = 'RX SYNC (Header)';
+      prog = 0.12; pcol = '#58c7fa'; stateText = 'SYNC';
     } else if (tel.rxState === 2) {
-      prog = tel.rxProgress; pcol = '#4be8b8'; stateText = 'RECEIVING PACKET';
+      prog = tel.rxProgress; pcol = '#4be8b8'; stateText = 'RX';
     } else if (csmaWaiting) {
-      pcol = '#e0c048'; stateText = 'TX WAITING (CSMA)';
+      pcol = '#e0c048'; stateText = 'WAIT';
     } else if (tel.channelBusy) {
-      stateText = 'CHANNEL BUSY';
+      stateText = 'BUSY';
     }
 
-    if (prog > 0) {
+    if (compact) {
+      // Compact horizontal strip for mobile / small low-DPI displays:
+      // Left 58%: 16 crisp tone bars + progress bar; Right 42%: state & SNR readout
+      const pad = 6;
+      const splitX = Math.floor(w * 0.58);
+      const barsW = Math.max(48, splitX - pad * 2);
+      const barTop = 5;
+      const barBottom = h - 10;
+      const barH = Math.max(12, barBottom - barTop);
+      const stepW = barsW / NUM_TONES;
+      const barW = Math.max(2, Math.floor(stepW) - 2);
+
+      ctx.fillStyle = '#232c3d';
+      ctx.fillRect(pad, barBottom, barsW, 1);
+
+      for (let k = 0; k < NUM_TONES; k++) {
+        const lvl = Math.max(0, Math.min(1, tel.toneLevels[k]));
+        const bh = Math.max(2, Math.round(lvl * barH));
+        const x = Math.round(pad + k * stepW);
+        if (lastTxActive) ctx.fillStyle = '#f0a838';
+        else if (tel.rxState !== 0) ctx.fillStyle = lvl > 0.55 ? '#55f0c3' : '#3ca0d8';
+        else ctx.fillStyle = lvl > 0.65 ? '#64eba5' : '#2dafa0';
+        ctx.fillRect(x, barBottom - bh, barW, bh);
+      }
+
+      // Slim progress bar under spectrum
+      const py = h - 6;
+      ctx.fillStyle = '#212836';
+      ctx.fillRect(pad, py, barsW, 3);
+      if (prog > 0) {
+        ctx.fillStyle = pcol;
+        ctx.fillRect(pad, py, Math.round(barsW * Math.min(1, prog)), 3);
+      }
+
+      // Right-hand crisp status text
+      const tx = splitX + 4;
+      const bs = getBandSpec(cfg.band);
+      ctx.font = '600 11px system-ui, sans-serif';
       ctx.fillStyle = pcol;
-      ctx.fillRect(padX, py, Math.round((w - 2 * padX) * Math.min(1, prog)), 5);
+      ctx.fillText(`${stateText} · ${(bs.fStart / 1000).toFixed(1)}-${(bs.fEnd / 1000).toFixed(1)}k`, tx, 16);
+      ctx.font = '500 11px system-ui, sans-serif';
+      ctx.fillStyle = '#9aa9c0';
+      ctx.fillText(`SNR ${tel.currentSnrDb.toFixed(0)}dB | Flr ${tel.noiseFloorDb.toFixed(0)}`, tx, 33);
+    } else {
+      // Desktop card layout
+      const padX = 8;
+      const barTop = 8;
+      const barBottom = h - 38;
+      const barH = Math.max(18, barBottom - barTop);
+      const stepW = (w - 2 * padX) / NUM_TONES;
+      const barW = Math.max(4, Math.floor(stepW) - 3);
+
+      ctx.fillStyle = '#232c3d';
+      ctx.fillRect(padX, barBottom, w - 2 * padX, 1);
+      ctx.fillRect(padX, Math.round(barTop + barH / 2), w - 2 * padX, 1);
+
+      for (let k = 0; k < NUM_TONES; k++) {
+        const lvl = Math.max(0, Math.min(1, tel.toneLevels[k]));
+        const bh = Math.max(2, Math.round(lvl * barH));
+        const x = Math.round(padX + k * stepW);
+        if (lastTxActive) ctx.fillStyle = '#f0a838';
+        else if (tel.rxState !== 0) ctx.fillStyle = lvl > 0.55 ? '#55f0c3' : '#3ca0d8';
+        else ctx.fillStyle = lvl > 0.65 ? '#64eba5' : '#2dafa0';
+        ctx.fillRect(x, barBottom - bh, barW, bh);
+      }
+
+      const py = barBottom + 5;
+      ctx.fillStyle = '#212836';
+      ctx.fillRect(padX, py, w - 2 * padX, 5);
+      if (prog > 0) {
+        ctx.fillStyle = pcol;
+        ctx.fillRect(padX, py, Math.round((w - 2 * padX) * Math.min(1, prog)), 5);
+      }
+
+      const longState =
+        !audioRunning ? 'AUDIO STOPPED' :
+        lastTxActive ? 'TRANSMITTING (Full-Duplex)' :
+        tel.rxState === 1 ? 'RX SYNC (Header)' :
+        tel.rxState === 2 ? 'RECEIVING PACKET' :
+        csmaWaiting ? 'TX WAITING (CSMA)' :
+        tel.channelBusy ? 'CHANNEL BUSY' : 'IDLE (Listening)';
+
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillStyle = pcol;
+      ctx.fillText(longState, padX, py + 17);
+
+      ctx.fillStyle = '#8d9db5';
+      ctx.fillText(
+        `Band: ${tel.bandRmsDb.toFixed(0)}dB | Floor: ${tel.noiseFloorDb.toFixed(0)}dB | SNR: ${tel.currentSnrDb.toFixed(0)}dB`,
+        padX, py + 31
+      );
     }
-
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.fillStyle = pcol;
-    ctx.fillText(stateText, padX, py + 18);
-
-    ctx.fillStyle = '#8d9db5';
-    ctx.fillText(
-      `Band: ${tel.bandRmsDb.toFixed(0)}dB | Floor: ${tel.noiseFloorDb.toFixed(0)}dB | SNR: ${tel.currentSnrDb.toFixed(0)}dB`,
-      padX, py + 32
-    );
 
     requestAnimationFrame(drawSpectrum);
   }
-  requestAnimationFrame(drawSpectrum);
 
   // UI Event Handlers
   elBtnAudio.addEventListener('click', startAudio);
 
   elBtnSettings.addEventListener('click', () => {
-    elControls.style.display = (elControls.style.display === 'none') ? '' : 'none';
+    const isOpen = !elControls.classList.contains('collapsed');
+    setSettingsOpen(!isOpen);
+  });
+
+  elBtnPeers.addEventListener('click', () => {
+    const willOpen = elMobilePeersDrawer.hidden;
+    elMobilePeersDrawer.hidden = !willOpen;
+    if (willOpen) setSettingsOpen(false);
+    requestAnimationFrame(resizeCanvas);
+  });
+
+  elBtnClosePeers.addEventListener('click', () => {
+    elMobilePeersDrawer.hidden = true;
+    requestAnimationFrame(resizeCanvas);
   });
 
   elNick.addEventListener('change', () => {
@@ -503,13 +730,13 @@
   elBand.addEventListener('change', () => {
     cfg.band = parseInt(elBand.value, 10);
     syncModemCfg();
-    appendChat('sys', `* Band changed to ${getBandSpec(cfg.band).name}`);
+    appendChat('sys', `* Band changed to ${getBandSpec(cfg.band).name}`, null, null, true);
   });
 
   elFec.addEventListener('change', () => {
     cfg.fecProfile = parseInt(elFec.value, 10);
     syncModemCfg();
-    appendChat('sys', `* TX FEC changed to ${fecProfileName(cfg.fecProfile)}`);
+    appendChat('sys', `* TX FEC changed to ${fecProfileName(cfg.fecProfile)}`, null, null, true);
   });
 
   elVol.addEventListener('input', () => {
@@ -528,15 +755,18 @@
     cfg.loopbackTest = elChkLoopback.checked;
     syncModemCfg();
     appendChat('sys', cfg.loopbackTest
-      ? '* Loopback Self-Test ON (AEC paused so your mic decodes your own speaker).'
-      : '* Loopback Self-Test OFF (normal multi-user mode).');
+      ? '* Loopback Self-Test ON (AEC paused).'
+      : '* Loopback Self-Test OFF (normal room mode).', null, null, true);
   });
 
-  elBtnClear.addEventListener('click', () => { elChat.innerHTML = ''; });
+  elBtnClear.addEventListener('click', () => {
+    elChat.innerHTML = '';
+    elJumpBottom.hidden = true;
+  });
 
   elBtnPing.addEventListener('click', () => {
     if (!audioRunning) {
-      appendChat('warn', '* Tap "Start Audio" first to transmit.');
+      appendChat('warn', '* Tap "Start Audio" first to transmit.', null, null, true);
       return;
     }
     const v = elNick.value.trim();
@@ -552,7 +782,8 @@
     };
     markOwnSent(p.nodeId, p.msgId, 0);
     queueTx(p, false);
-    appendChat('sys', `* Sending room PING on ${getBandSpec(cfg.band).name}...`);
+    if (isCompactViewport()) setSettingsOpen(false);
+    appendChat('sys', `* Sending room PING on ${getBandSpec(cfg.band).name}...`, null, null, true);
   });
 
   elForm.addEventListener('submit', (ev) => {
@@ -560,7 +791,7 @@
     const text = elMsg.value.trim();
     if (!text) return;
     if (!audioRunning) {
-      appendChat('warn', '* Tap "Start Audio" first so your phone can transmit and receive.');
+      appendChat('warn', '* Tap "Start Audio" first to transmit & receive.', null, null, true);
       return;
     }
     const v = elNick.value.trim();
@@ -573,7 +804,7 @@
       markOwnSent(p.nodeId, p.msgId, p.fragIndex);
       queueTx(p, false);
     }
-    appendChat('self', text + (pkts.length > 1 ? ` (${pkts.length} packets)` : ''), cfg.nickname + ' (you)');
+    appendChat('self', text + (pkts.length > 1 ? ` (${pkts.length} pkts)` : ''), cfg.nickname + ' (you)', null, true);
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -583,10 +814,13 @@
     }
   });
 
-  // Initial welcome
+  // Initial setup
   syncModemCfg();
   refreshPeers();
-  appendChat('sys', '=== simple-audio-chat Web/Mobile PWA (SAC-MFSK16-FD v1) ===');
-  appendChat('sys', '* 100% wire-compatible with Windows simple-audio-chat.exe.');
-  appendChat('sys', '* Tap "Start Audio" above, set your phone media volume to ~60-80%, and start chatting!');
+  syncViewportLayout();
+  requestAnimationFrame(drawSpectrum);
+
+  appendChat('sys', '=== simple-audio-chat (SAC-MFSK16-FD v1) ===', null, null, true);
+  appendChat('sys', '* Wire-compatible with Windows simple-audio-chat.exe.', null, null, true);
+  appendChat('sys', '* Tap "Start Audio", set phone volume ~60-80%, and chat!', null, null, true);
 })();

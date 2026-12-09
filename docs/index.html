@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#141821" />
   <title>simple-audio-chat — Near-Ultrasonic Room Chat</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -10,39 +10,43 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app">
-    <header>
+  <div id="appRoot" class="app">
+    <header class="topbar">
       <div class="brand">
-        <span>simple-audio-chat</span>
-        <small>SAC-MFSK16-FD v1</small>
+        <span id="audioDot" class="dot" aria-hidden="true"></span>
+        <span class="brand-title">AudioChat</span>
+        <small class="brand-sub">SAC-MFSK16-FD</small>
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button id="btnAudio" class="btn btn-primary">Start Audio (Mic &amp; Speaker)</button>
-        <button id="btnSettings" class="btn">Settings</button>
+      <div class="topbar-actions">
+        <button id="btnAudio" type="button" class="btn btn-primary">Start Audio</button>
+        <button id="btnPeers" type="button" class="btn btn-compact mobile-only" title="Room Peers">Peers (1)</button>
+        <button id="btnSettings" type="button" class="btn btn-compact" aria-expanded="false" aria-controls="controlsPanel">Settings</button>
       </div>
     </header>
 
-    <section id="controlsPanel" class="controls">
-      <div class="field">
-        <label for="nickInput">Nickname</label>
-        <input id="nickInput" type="text" maxlength="24" placeholder="Your name" />
-      </div>
-      <div class="field">
-        <label for="bandSelect">Frequency Band</label>
-        <select id="bandSelect">
-          <option value="0">Near-Ultrasonic (18.0-19.5 kHz)</option>
-          <option value="1">High Ultrasonic (18.7-20.2 kHz)</option>
-          <option value="2">Compat High (16.5-18.0 kHz)</option>
-          <option value="3">Audible Test (2.0-3.5 kHz)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="fecSelect">TX FEC Mode (RX auto-detects all)</label>
-        <select id="fecSelect">
-          <option value="0">Max FEC (1/2 Viterbi + RS-16)</option>
-          <option value="1">Fast (2/3 Viterbi + RS-12)</option>
-          <option value="2">Ultra Long-Range (RS-32, 40ms)</option>
-        </select>
+    <section id="controlsPanel" class="controls" aria-label="Settings">
+      <div class="controls-grid">
+        <div class="field">
+          <label for="nickInput">Nickname</label>
+          <input id="nickInput" type="text" maxlength="24" placeholder="Your name" enterkeyhint="done" />
+        </div>
+        <div class="field">
+          <label for="bandSelect">Frequency Band</label>
+          <select id="bandSelect">
+            <option value="0">Near-Ultrasonic (18.0-19.5 kHz)</option>
+            <option value="1">High Ultrasonic (18.7-20.2 kHz)</option>
+            <option value="2">Compat High (16.5-18.0 kHz)</option>
+            <option value="3">Audible Test (2.0-3.5 kHz)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fecSelect">TX FEC (RX auto-detects)</label>
+          <select id="fecSelect">
+            <option value="0">Max FEC (1/2 Viterbi + RS-16)</option>
+            <option value="1">Fast (2/3 Viterbi + RS-12)</option>
+            <option value="2">Ultra Long-Range (RS-32, 40ms)</option>
+          </select>
+        </div>
       </div>
 
       <div class="toggles">
@@ -54,18 +58,29 @@
         <label><input id="chkAec" type="checkbox" checked /> Full-Duplex AEC</label>
         <label><input id="chkLoopback" type="checkbox" /> Loopback Self-Test</label>
         <span class="spacer"></span>
-        <button id="btnPing" class="btn">Ping Room</button>
-        <button id="btnClear" class="btn">Clear</button>
+        <button id="btnPing" type="button" class="btn btn-compact">Ping Room</button>
+        <button id="btnClear" type="button" class="btn btn-compact">Clear</button>
       </div>
     </section>
 
+    <section id="mobilePeersDrawer" class="mobile-peers-drawer" hidden aria-label="Room Peers">
+      <div class="drawer-head">
+        <span id="mobilePeersTitle" class="card-title">Room Peers (1 online)</span>
+        <button id="btnClosePeers" type="button" class="btn btn-compact">Close</button>
+      </div>
+      <div id="mobilePeersList" class="peers-list"></div>
+    </section>
+
     <main class="main-grid">
-      <div id="chatLog" class="chat-box" aria-live="polite"></div>
+      <div class="chat-wrap">
+        <div id="chatLog" class="chat-box" aria-live="polite" tabindex="0"></div>
+        <button id="btnJumpBottom" type="button" class="jump-bottom" hidden>Jump to latest</button>
+      </div>
 
       <aside class="sidebar">
-        <div class="card">
+        <div class="card spec-card">
           <div id="specTitle" class="card-title">18.0-19.5 kHz Live Band</div>
-          <canvas id="spectrum" width="320" height="135"></canvas>
+          <canvas id="spectrum"></canvas>
         </div>
         <div class="card peers-card">
           <div id="peersTitle" class="card-title">Room Peers (1 online)</div>
@@ -75,13 +90,13 @@
     </main>
 
     <form id="composerForm" class="composer" autocomplete="off">
-      <input id="msgInput" type="text" maxlength="1024" placeholder="Type a message and tap Send..." />
+      <input id="msgInput" type="text" maxlength="1024" placeholder="Message..." enterkeyhint="send" />
       <button id="btnSend" type="submit" class="btn btn-send">Send</button>
     </form>
 
     <footer class="statusbar">
-      <span id="statusAudio">Audio: Stopped — tap "Start Audio"</span>
-      <span id="statusCounters">RX: 0 | TX: 0 | RS Fixed: 0B | Q: 0</span>
+      <span id="statusAudio">Audio: Stopped</span>
+      <span id="statusCounters">RX:0 TX:0 RS:0B Q:0</span>
     </footer>
   </div>
 
